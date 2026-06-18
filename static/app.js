@@ -18,6 +18,8 @@
   const el = {
     topbar: document.getElementById("topbar"),
     toLobby: document.getElementById("to-lobby"),
+    soundToggle: document.getElementById("sound-toggle"),
+    toasts: document.getElementById("toasts"),
     who: document.getElementById("who"),
     logout: document.getElementById("logout"),
     // auth
@@ -40,13 +42,19 @@
     room: document.getElementById("room"),
     roomTitle: document.getElementById("room-title-name"),
     members: document.getElementById("members"),
+    avatars: document.getElementById("avatars"),
     color: document.getElementById("color"),
     swatches: document.getElementById("swatches"),
+    penTool: document.getElementById("pen-tool"),
+    eraserTool: document.getElementById("eraser-tool"),
     size: document.getElementById("size"),
     brushPreview: document.getElementById("brush-preview"),
     clear: document.getElementById("clear"),
     connStatus: document.getElementById("conn-status"),
+    connText: document.getElementById("conn-text"),
     canvas: document.getElementById("canvas"),
+    cursors: document.getElementById("cursors"),
+    canvasHint: document.getElementById("canvas-hint"),
     // chat
     chatLog: document.getElementById("chat-log"),
     chatEmpty: document.getElementById("chat-empty"),
@@ -73,6 +81,85 @@
   let game = null;
   let canDraw = true;
   let timerHandle = null;
+  // Cozy extras: current tool, sound preference, presence tracking, and live
+  // remote-cursor elements keyed by username.
+  let erasing = false;
+  let soundOn = localStorage.getItem("doodle_sound") === "on";
+  let knownMembers = []; // last roster we rendered (for join/leave toasts)
+  let firstRoster = true; // suppress toasts for the initial roster
+  const remoteCursors = new Map(); // username -> {el, dot, timeout}
+
+  // ---- Cozy helpers: avatar colors, toasts, sounds -------------------------
+  // Deterministic friendly color from a name, so each person keeps one hue.
+  function colorFor(name) {
+    let h = 0;
+    for (let i = 0; i < (name || "").length; i++) {
+      h = (h * 31 + name.charCodeAt(i)) % 360;
+    }
+    return `hsl(${h}, 68%, 58%)`;
+  }
+  function initials(name) {
+    return (name || "?").trim().slice(0, 2).toUpperCase();
+  }
+
+  function toast(emoji, text) {
+    const t = document.createElement("div");
+    t.className = "toast";
+    const e = document.createElement("span");
+    e.className = "toast-emoji";
+    e.textContent = emoji;
+    const s = document.createElement("span");
+    s.textContent = text; // textContent — no HTML injection from usernames
+    t.appendChild(e);
+    t.appendChild(s);
+    el.toasts.appendChild(t);
+    setTimeout(() => {
+      t.classList.add("leaving");
+      setTimeout(() => t.remove(), 320);
+    }, 3200);
+  }
+
+  // Tiny WebAudio blip — no audio files needed. Off by default.
+  let audioCtx = null;
+  function blip(freq, dur, type) {
+    if (!soundOn) return;
+    try {
+      audioCtx =
+        audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = type || "sine";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.12, audioCtx.currentTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(
+        0.0001,
+        audioCtx.currentTime + (dur || 0.15)
+      );
+      o.connect(g).connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + (dur || 0.15));
+    } catch (_) {}
+  }
+  const sounds = {
+    join: () => blip(660, 0.12, "sine"),
+    leave: () => blip(330, 0.12, "sine"),
+    win: () => {
+      blip(523, 0.12);
+      setTimeout(() => blip(659, 0.12), 110);
+      setTimeout(() => blip(784, 0.2), 220);
+    },
+  };
+
+  function setSound(on) {
+    soundOn = on;
+    localStorage.setItem("doodle_sound", on ? "on" : "off");
+    el.soundToggle.textContent = on ? "🔊" : "🔇";
+    el.soundToggle.setAttribute("aria-pressed", on ? "true" : "false");
+    if (on) blip(880, 0.1); // confirmation chirp
+  }
+  el.soundToggle.addEventListener("click", () => setSound(!soundOn));
+  setSound(soundOn);
 
   // ---- View switching ------------------------------------------------------
   function show(view) {
@@ -171,9 +258,16 @@
   }
 
   async function loadRooms() {
+    // Show a couple of shimmering skeleton rows while we fetch.
+    el.roomsEmpty.hidden = true;
+    el.roomsUl.innerHTML =
+      '<li class="skeleton"></li><li class="skeleton"></li>';
     try {
       const resp = await fetch(api("/rooms"), { credentials: "same-origin" });
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        el.roomsUl.innerHTML = "";
+        return;
+      }
       const { rooms } = await resp.json();
       el.roomsUl.innerHTML = "";
       el.roomsEmpty.hidden = rooms.length > 0;
@@ -187,7 +281,7 @@
         el.roomsUl.appendChild(li);
       });
     } catch (_) {
-      /* ignore */
+      el.roomsUl.innerHTML = "";
     }
   }
 
@@ -239,13 +333,17 @@
     fitCanvas();
     clearCanvas();
     strokeBuffer.forEach(drawSegment);
+    showHintIfEmpty();
   }
 
   function drawSegment(s) {
     // s coords are normalized 0..1; scale to the backing-store pixel size.
     const w = el.canvas.width;
     const h = el.canvas.height;
-    ctx.strokeStyle = s.color || "#000";
+    // Eraser segments truly remove pixels (so the cozy grid paper shows through)
+    // rather than painting an opaque blob; the buffer replays them in order.
+    ctx.globalCompositeOperation = s.erase ? "destination-out" : "source-over";
+    ctx.strokeStyle = s.erase ? "rgba(0,0,0,1)" : s.color || "#000";
     ctx.lineWidth = Math.max(1, (s.size || 4) * (window.devicePixelRatio || 1));
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -253,6 +351,7 @@
     ctx.moveTo(s.x0 * w, s.y0 * h);
     ctx.lineTo(s.x1 * w, s.y1 * h);
     ctx.stroke();
+    ctx.globalCompositeOperation = "source-over";
   }
 
   function clearCanvas() {
@@ -295,11 +394,13 @@
       x1: pos.x,
       y1: pos.y,
       color: el.color.value,
-      size: Number(el.size.value),
+      size: erasing ? Number(el.size.value) * 2.2 : Number(el.size.value),
+      erase: erasing,
     };
     strokeBuffer.push(stroke);
     drawSegment(stroke);
     sendStroke(stroke);
+    hideHint();
     last = pos;
   }
 
@@ -313,7 +414,8 @@
   window.addEventListener("pointerup", endDraw);
 
   // Color swatches for quick picking.
-  const PALETTE = ["#3b3a39", "#ff6f91", "#ff8a5b", "#f6c945", "#5fb86b", "#5b8def", "#9b5de5", "#ffffff"];
+  const PALETTE = ["#463f3a", "#ff6f91", "#ff8a5b", "#f6c945", "#5fb86b", "#5b8def", "#9b5de5", "#ffffff"];
+  const swatchEls = [];
   PALETTE.forEach((c) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -322,10 +424,30 @@
     b.title = c;
     b.addEventListener("click", () => {
       el.color.value = c;
+      setTool("pen"); // picking a color implies you want to draw, not erase
+      markActiveSwatch(c);
       updateBrushPreview();
     });
+    swatchEls.push(b);
     el.swatches.appendChild(b);
   });
+
+  function markActiveSwatch(c) {
+    const lc = (c || "").toLowerCase();
+    swatchEls.forEach((b, i) =>
+      b.classList.toggle("active", PALETTE[i].toLowerCase() === lc)
+    );
+  }
+
+  // Pen / eraser toggle.
+  function setTool(tool) {
+    erasing = tool === "eraser";
+    el.penTool.classList.toggle("active", !erasing);
+    el.eraserTool.classList.toggle("active", erasing);
+    el.canvas.style.cursor = erasing ? "cell" : "crosshair";
+  }
+  el.penTool.addEventListener("click", () => setTool("pen"));
+  el.eraserTool.addEventListener("click", () => setTool("eraser"));
 
   function updateBrushPreview() {
     const d = Math.max(4, Number(el.size.value));
@@ -334,7 +456,72 @@
     el.brushPreview.style.background = el.color.value;
   }
   el.size.addEventListener("input", updateBrushPreview);
-  el.color.addEventListener("input", updateBrushPreview);
+  el.color.addEventListener("input", () => {
+    setTool("pen");
+    markActiveSwatch(el.color.value);
+    updateBrushPreview();
+  });
+
+  // ---- Canvas hint + live cursors -----------------------------------------
+  function hideHint() {
+    if (el.canvasHint && !el.canvasHint.hidden) el.canvasHint.hidden = true;
+  }
+  function showHintIfEmpty() {
+    if (el.canvasHint) el.canvasHint.hidden = strokeBuffer.length > 0;
+  }
+
+  // Broadcast our cursor position to peers (throttled) so they can see it.
+  let lastCursorSent = 0;
+  function maybeSendCursor(pos) {
+    const now = Date.now();
+    if (now - lastCursorSent < 45) return; // ~22fps is plenty and easy on the wire
+    lastCursorSent = now;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "cursor", x: pos.x, y: pos.y }));
+    }
+  }
+
+  function renderRemoteCursor(name, x, y) {
+    if (!name || (currentUser && name === currentUser.username)) return;
+    let entry = remoteCursors.get(name);
+    if (!entry) {
+      const wrap = document.createElement("div");
+      wrap.className = "remote-cursor";
+      const dot = document.createElement("div");
+      dot.className = "cur-dot";
+      dot.style.background = colorFor(name);
+      const label = document.createElement("div");
+      label.className = "cur-name";
+      label.style.background = colorFor(name);
+      label.textContent = name;
+      wrap.appendChild(dot);
+      wrap.appendChild(label);
+      el.cursors.appendChild(wrap);
+      entry = { el: wrap, timeout: null };
+      remoteCursors.set(name, entry);
+    }
+    entry.el.style.left = x * 100 + "%";
+    entry.el.style.top = y * 100 + "%";
+    // Fade away if the peer goes quiet.
+    clearTimeout(entry.timeout);
+    entry.timeout = setTimeout(() => {
+      entry.el.remove();
+      remoteCursors.delete(name);
+    }, 2500);
+  }
+
+  function clearRemoteCursors() {
+    remoteCursors.forEach((e) => {
+      clearTimeout(e.timeout);
+      e.el.remove();
+    });
+    remoteCursors.clear();
+  }
+
+  el.canvas.addEventListener("pointermove", (event) => {
+    if (el.room.hidden) return;
+    maybeSendCursor(pointerPos(event));
+  });
 
   el.clear.addEventListener("click", () => {
     strokeBuffer = [];
@@ -345,12 +532,59 @@
   });
 
   function renderMembers(members) {
-    if (!members || !members.length) {
-      el.members.textContent = "just you";
-      return;
+    members = members || [];
+    // Stacked avatar chips (max 5 shown, then a "+N").
+    el.avatars.innerHTML = "";
+    members.slice(0, 5).forEach((name) => {
+      const a = document.createElement("span");
+      a.className = "avatar";
+      a.style.background = colorFor(name);
+      a.title = name;
+      a.textContent = initials(name);
+      el.avatars.appendChild(a);
+    });
+    if (members.length > 5) {
+      const more = document.createElement("span");
+      more.className = "avatar";
+      more.style.background = "var(--muted)";
+      more.textContent = "+" + (members.length - 5);
+      el.avatars.appendChild(more);
     }
-    el.members.textContent =
-      members.length === 1 ? members[0] : members.join(", ");
+
+    // Friendly text summary.
+    if (!members.length) {
+      el.members.textContent = "just you";
+    } else if (members.length === 1) {
+      el.members.textContent = members[0] + " is here";
+    } else {
+      el.members.textContent = members.length + " doodlers here";
+    }
+
+    // Join/leave toasts — diff against the previous roster (skip the very first
+    // render so we don't toast the people already present when we arrive).
+    if (!firstRoster) {
+      members.forEach((m) => {
+        if (!knownMembers.includes(m) && !(currentUser && m === currentUser.username)) {
+          toast("👋", `${m} joined`);
+          sounds.join();
+        }
+      });
+      knownMembers.forEach((m) => {
+        if (!members.includes(m) && !(currentUser && m === currentUser.username)) {
+          toast("🚪", `${m} left`);
+          sounds.leave();
+          // Drop their cursor immediately.
+          const e = remoteCursors.get(m);
+          if (e) {
+            clearTimeout(e.timeout);
+            e.el.remove();
+            remoteCursors.delete(m);
+          }
+        }
+      });
+    }
+    knownMembers = members.slice();
+    firstRoster = false;
   }
 
   // ---- Chat beside the canvas ---------------------------------------------
@@ -467,6 +701,7 @@
     const who = result.winner;
     el.gameResult.hidden = false;
     if (who) {
+      sounds.win();
       const youWon = currentUser && who === currentUser.username;
       el.gameResult.textContent = youWon
         ? `🎉 You guessed it! The word was “${result.word}”.`
@@ -539,6 +774,7 @@
     }
     currentSlug = null;
     stopTimer();
+    clearRemoteCursors();
   }
 
   async function enterRoom(slug) {
@@ -548,13 +784,18 @@
     show("room");
     el.roomTitle.textContent = slug;
     el.members.textContent = "connecting…";
-    el.connStatus.textContent = "connecting…";
+    el.connText.textContent = "connecting…";
     el.connStatus.className = "conn";
 
     // Start from a blank buffer; the init frame will replace it with the room's
     // stored strokes. Size + paint on the next frame (the section is now laid
     // out), and again shortly after in case layout settles late.
     strokeBuffer = [];
+    knownMembers = [];
+    firstRoster = true;
+    clearRemoteCursors();
+    setTool("pen");
+    markActiveSwatch(el.color.value);
     requestAnimationFrame(redrawAll);
     setTimeout(redrawAll, 60);
     updateBrushPreview();
@@ -580,7 +821,7 @@
     socket = ws;
 
     ws.onopen = () => {
-      el.connStatus.textContent = "● live";
+      el.connText.textContent = "live";
       el.connStatus.className = "conn ok";
     };
 
@@ -605,6 +846,9 @@
       } else if (msg.type === "stroke") {
         strokeBuffer.push(msg.stroke);
         drawSegment(msg.stroke);
+        hideHint();
+      } else if (msg.type === "cursor") {
+        renderRemoteCursor(msg.user, msg.x, msg.y);
       } else if (msg.type === "presence") {
         renderMembers(msg.members);
       } else if (msg.type === "clear") {
@@ -615,7 +859,7 @@
 
     ws.onclose = () => {
       if (socket !== ws) return; // superseded by a newer socket
-      el.connStatus.textContent = "○ offline";
+      el.connText.textContent = "offline — reconnecting…";
       el.connStatus.className = "conn off";
       // Auto-reconnect to the same room if we're still viewing it.
       if (currentSlug === slug) {

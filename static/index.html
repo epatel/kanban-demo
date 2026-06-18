@@ -11,10 +11,15 @@
     <span class="brand">🎨 Doodle Together</span>
     <div class="whoami">
       <button id="to-lobby" class="btn ghost" hidden>← Lobby</button>
+      <button id="sound-toggle" class="btn ghost icon-btn" type="button"
+              title="Sound effects" aria-pressed="false">🔇</button>
       <span class="hello">Hi, <strong id="who"></strong> 👋</span>
       <button id="logout" class="btn ghost">Log out</button>
     </div>
   </header>
+
+  <!-- Transient join/leave + event toasts -->
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <main class="stage" id="stage">
     <!-- Auth screen -->
@@ -66,9 +71,9 @@
     <section class="room" id="room" hidden>
       <div class="room-head">
         <h2 class="room-title">🖌️ <span id="room-title-name"></span></h2>
-        <div class="presence">
-          <span class="dot"></span>
-          <span id="members"></span>
+        <div class="presence" title="Who's in the room">
+          <span class="avatars" id="avatars"></span>
+          <span class="members-text" id="members"></span>
         </div>
       </div>
 
@@ -78,13 +83,19 @@
           <input type="color" id="color" value="#ff6f91" />
         </label>
         <div class="swatches" id="swatches"></div>
+        <div class="tool-group" role="group" aria-label="Brush or eraser">
+          <button class="tool-btn active" id="pen-tool" type="button"
+                  title="Pen">✏️</button>
+          <button class="tool-btn" id="eraser-tool" type="button"
+                  title="Eraser">🧽</button>
+        </div>
         <label class="tool">
           <span>Brush</span>
           <input type="range" id="size" min="1" max="40" value="5" />
         </label>
         <span class="brush-preview" id="brush-preview"></span>
-        <button class="btn ghost" id="clear">🧹 Clear</button>
-        <span class="conn" id="conn-status">connecting…</span>
+        <button class="btn ghost" id="clear" title="Clear the canvas for everyone">🧹 Clear</button>
+        <span class="conn" id="conn-status"><span class="conn-dot"></span><span id="conn-text">connecting…</span></span>
       </div>
 
       <!-- Pictionary game panel -->
@@ -107,7 +118,11 @@
       <div class="room-body">
         <div class="canvas-wrap">
           <canvas id="canvas"></canvas>
-          <div class="draw-lock" id="draw-lock" hidden></div>
+          <div class="cursors" id="cursors"></div>
+          <div class="draw-lock" id="draw-lock" hidden>
+            <span class="draw-lock-badge">👀 Watching — guess in chat!</span>
+          </div>
+          <p class="canvas-hint" id="canvas-hint">✨ Drag to draw — your strokes appear for everyone live</p>
         </div>
 
         <aside class="chat" id="chat">

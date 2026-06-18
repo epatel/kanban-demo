@@ -61,7 +61,7 @@ flowchart LR
 3. ✅ **Rooms + shared canvas** — create/join rooms, live strokes over WebSocket.
 4. ✅ **Chat** — realtime chat beside the canvas.
 5. ✅ **Pictionary mode** — secret word, drawer/guesser roles, scoring.
-6. ⬜ **Cozy polish** — make it playful and good-looking; final UX pass.
+6. ✅ **Cozy polish** — make it playful and good-looking; final UX pass.
 
 ## Decisions log
 
@@ -155,10 +155,42 @@ flowchart LR
   client's own `init` (the init roster includes the newcomer explicitly). This
   removed a flaky ordering in `test_rooms` that the extra init DB query exposed.
 
+- **2026-06-18** — Cozy polish (milestone 6): a CSS/UX-only final coat plus one
+  small, ephemeral WS addition — **no schema change** (next migration is still
+  `006_*` if ever needed). `static/style.css` was rebuilt around design tokens
+  (`--r-*` radii, `--shadow-*`, `--ease` overshoot, a rounded `--font` stack
+  using `ui-rounded`) and a warmer palette; every screen (auth/lobby/room/chat/
+  game) shares the look. New niceties, all vanilla JS in `static/app.js`:
+  **(1) live cursors** — a new ephemeral WS message `{"type":"cursor","x","y"}`
+  (normalized 0..1, throttled ~22fps) broadcast to peers and rendered as a
+  colored, name-labelled dot; **never persisted** (see the `cursor` branch in
+  `room_ws`, which sits *before* `clear`). The cursors overlay is `z-index:5`
+  (above the `.draw-lock` at 4) so a guesser can watch the drawer's cursor.
+  **(2) Eraser** — the pen/eraser toggle adds an `erase:true` flag to the stroke
+  wire payload; `drawSegment` honors it with `globalCompositeOperation =
+  "destination-out"` so it truly removes pixels (grid paper shows through) and
+  replays correctly from the buffer. The backend stores stroke payloads opaquely
+  so no server change was needed. **(3) Presence avatars** — deterministic
+  HSL color per username (`colorFor`) drives stacked avatar chips *and* the
+  matching cursor color. **(4) Join/leave toasts** — `renderMembers` diffs the
+  roster against the previous one (first roster suppressed) and pops a toast.
+  **(5) Sound** — tiny WebAudio blips (no asset files), **off by default**,
+  persisted in `localStorage` under `doodle_sound`, toggled from the top bar.
+  **(6) Empty/loading states** — lobby shimmer skeletons, a canvas "drag to
+  draw" hint that hides once strokes exist, friendlier presence/connection copy,
+  a "Watching — guess in chat!" badge on the draw-lock. Mobile breakpoint moved
+  to 760px and tuned. Tests: added `test_cursor_broadcasts_to_peer_but_is_not_
+  persisted` and `test_eraser_stroke_round_trips` to `tests/test_rooms.py`
+  (`make test` → **38 passing**). Verified live in two tabs (127.0.0.1 +
+  localhost = two real users): cozy theme, real-time draw sync, chat bubbles,
+  a full Pictionary round (drawer sees the word, guesser sees the masked hint,
+  correct guess scores bob 2 / alice 1 and rotates the drawer), presence
+  avatars, and bob's live cursor visible on alice's canvas. No console errors.
+
 ## Current state
 
-- Foundation + Accounts + Rooms + Chat + **Pictionary** are in place and tested
-  (`make test` → **36 passing**). `make start` serves
+- Foundation + Accounts + Rooms + Chat + Pictionary + **Cozy polish** are in
+  place and tested (`make test` → **38 passing**). `make start` serves
   `http://127.0.0.1:8000/kanban-demo/` and auto-migrates on startup (see the
   outer-app lifespan fix in the decisions log). Verified the wow moment live:
   two tabs in the same room, a stroke drawn in one renders in the other in real
@@ -194,12 +226,17 @@ flowchart LR
   hint, count-up timer, result banner, scoreboard) and a `.draw-lock` overlay
   that disables the canvas for non-drawers. The room `init` frame now also
   carries a `pictionary` state object so a fresh/late join sees the current round.
-- **For the next card (Cozy polish, milestone 6):** the four feature routers
-  (auth/rooms/chat/pictionary) and the SPA frontend (`static/`) are stable and
-  fully tested — polish is mostly CSS/UX (the `:root` palette in `style.css`,
-  the game bar + scoreboard layout, mobile breakpoints) plus optional niceties
-  (round timer/auto-skip if a round stalls, sound/animation on a correct guess,
-  empty-state copy). No schema change should be needed; if one is, it's `006_*`.
-  Keep building URLs from `window.__BASE_PATH__` and run `make test` (36) before
-  finishing. Note the **init-before-register** ordering in `room_ws` and the
-  per-recipient `RoomManager.send_personalized` (Pictionary) if you touch the WS.
+- Cozy polish (milestone 6) is done — see its decision entry. The whole roadmap
+  (milestones 1–6) is complete: accounts, rooms + shared canvas, chat,
+  Pictionary, and the final visual/UX pass all work and are verified live.
+- **If you pick this up next** (further polish or new features): the four feature
+  routers (auth/rooms/chat/pictionary) and the SPA frontend (`static/`) are
+  stable and fully tested. Keep building URLs from `window.__BASE_PATH__`; run
+  `make test` (**38**) before finishing. If you touch the WS, note the
+  **init-before-register** ordering in `room_ws`, the per-recipient
+  `RoomManager.send_personalized` (Pictionary), and that the new `cursor` message
+  is **ephemeral** (broadcast only, never persisted). The stroke wire payload now
+  carries an optional `erase:true` flag (true-erase via `destination-out`);
+  stroke payloads are stored opaquely so client-only stroke changes need no
+  server work. Style is token-driven in `static/style.css` (`--r-*`, `--shadow-*`,
+  `--font`); sound is off by default (`localStorage` key `doodle_sound`).

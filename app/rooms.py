@@ -29,6 +29,8 @@ Wire protocol (JSON text frames)
     server -> client  {"type":"clear","user":name}
     client -> server  {"type":"chat","body":"hello"}      broadcast + persisted
     server -> client  {"type":"chat","message":{...}}
+    client -> server  {"type":"cursor","x":0..1,"y":0..1} live pointer (ephemeral)
+    server -> client  {"type":"cursor","user":name,"x":..,"y":..}
 
 Pictionary (milestone 5) also rides this socket. Logic/persistence lives in
 `app.pictionary`; this handler wires it in:
@@ -348,6 +350,20 @@ async def room_ws(websocket: WebSocket, slug: str) -> None:
                 await _MANAGER.broadcast(
                     slug,
                     {"type": "stroke", "stroke": stroke, "user": user["username"]},
+                    exclude=websocket,
+                )
+            elif mtype == "cursor":
+                # Live cursor position — ephemeral (never persisted), broadcast
+                # to peers so everyone sees where the others are pointing. Coords
+                # are normalized 0..1 like strokes. We don't trust/clamp here;
+                # the client renders defensively. Dropped silently if malformed.
+                x = msg.get("x")
+                y = msg.get("y")
+                if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+                    continue
+                await _MANAGER.broadcast(
+                    slug,
+                    {"type": "cursor", "user": user["username"], "x": x, "y": y},
                     exclude=websocket,
                 )
             elif mtype == "clear":

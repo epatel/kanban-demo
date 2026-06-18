@@ -157,6 +157,54 @@ def test_clear_removes_strokes(client):
     assert count == 1
 
 
+def test_cursor_broadcasts_to_peer_but_is_not_persisted(client):
+    """Live cursor frames reach other clients but never hit the strokes table."""
+    room = client.post("/rooms", json={"name": "Cursor Room"}).json()["room"]
+
+    with client.websocket_connect(f"/rooms/{room['slug']}/ws") as ws_a, client.websocket_connect(
+        f"/rooms/{room['slug']}/ws"
+    ) as ws_b:
+        assert ws_a.receive_json()["type"] == "init"
+        assert ws_b.receive_json()["type"] == "init"
+
+        ws_a.send_json({"type": "cursor", "x": 0.25, "y": 0.75})
+
+        got = None
+        for _ in range(5):
+            msg = ws_b.receive_json()
+            if msg["type"] == "cursor":
+                got = msg
+                break
+        assert got is not None, "peer never received the cursor"
+        assert got["user"] == "drawer"
+        assert got["x"] == 0.25 and got["y"] == 0.75
+
+    # Cursors are ephemeral — nothing should be written to strokes.
+    from app import db as db_module
+
+    conn = db_module.connect()
+    n = conn.execute(
+        "SELECT COUNT(*) AS n FROM strokes WHERE room_id = ?", (room["id"],)
+    ).fetchone()["n"]
+    conn.close()
+    assert n == 0
+
+
+def test_eraser_stroke_round_trips(client):
+    """An eraser stroke (erase flag) is persisted and replayed like any stroke."""
+    room = client.post("/rooms", json={"name": "Eraser Room"}).json()["room"]
+    erase = {"x0": 0.1, "y0": 0.1, "x1": 0.3, "y1": 0.3, "color": "#000", "size": 10, "erase": True}
+
+    with client.websocket_connect(f"/rooms/{room['slug']}/ws") as ws:
+        ws.receive_json()  # init
+        ws.send_json({"type": "stroke", "stroke": erase})
+        ws.send_json({"type": "stroke", "stroke": erase})  # flush ordering
+
+    with client.websocket_connect(f"/rooms/{room['slug']}/ws") as ws2:
+        init = ws2.receive_json()
+        assert erase in init["strokes"]
+
+
 def test_ws_requires_auth(client):
     room = client.post("/rooms", json={"name": "Guarded"}).json()["room"]
     client.cookies.clear()
