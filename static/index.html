@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doodle Together</title>
+  <link rel="stylesheet" href="{{BASE_PATH}}/static/style.css" />
+</head>
+<body>
+  <main class="splash">
+    <h1>🎨 Doodle Together</h1>
+    <p class="tagline">A cozy place to draw with friends — coming together, stroke by stroke.</p>
+    <p class="status" id="status">Checking the studio lights…</p>
+  </main>
+
+  <script>
+    // The server injects the base path so the app works under /kanban-demo
+    // (or any prefix, or none).
+    window.__BASE_PATH__ = "{{BASE_PATH}}";
+  </script>
+  <script src="{{BASE_PATH}}/static/app.js"></script>
+</body>
+</html>
