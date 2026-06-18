@@ -16,9 +16,15 @@
 
 ## Current state (see `../project-plan.md` for the full picture)
 
-- ✅ Milestone 1 (Foundation), ✅ 2 (Accounts), ✅ 3 (Rooms + shared canvas).
-- Live multiplayer drawing is verified working: two tabs, same room, strokes
-  sync in real time over WebSockets, drawing replays on reconnect.
-- Next up: ⬜ 4 Chat (beside the canvas), ⬜ 5 Pictionary, ⬜ 6 Cozy polish.
-  Chat & Pictionary build on `app/rooms.py` — see the rooms decision entry and
-  the "next cards" note in `../project-plan.md`.
+- ✅ Milestone 1 (Foundation), ✅ 2 (Accounts), ✅ 3 (Rooms + shared canvas),
+  ✅ 4 (Chat beside the canvas).
+- Live multiplayer drawing AND chat are verified working: two tabs, same room,
+  strokes and chat messages sync in real time over WebSockets; both replay on
+  reconnect.
+- Chat was built by **extending the room WebSocket** with a `{type:"chat"}`
+  message (one socket, one auth path) rather than a second connection — see the
+  Chat decision entry in `../project-plan.md`. New migration `004_chat.sql`
+  (`messages`); chat data layer in `app/chat.py`.
+- Next up: ⬜ 5 Pictionary, ⬜ 6 Cozy polish. Pictionary builds on
+  `app/rooms.py` — see the rooms/chat decision entries and the "next card" note
+  in `../project-plan.md`.

@@ -59,7 +59,7 @@ flowchart LR
    path-prefix mount, healthz, placeholder frontend, tests. *(this card)*
 2. ✅ **Accounts** — sign up / log in / log out, sessions, `current_user`.
 3. ✅ **Rooms + shared canvas** — create/join rooms, live strokes over WebSocket.
-4. ⬜ **Chat** — realtime chat beside the canvas.
+4. ✅ **Chat** — realtime chat beside the canvas.
 5. ⬜ **Pictionary mode** — secret word, drawer/guesser roles, scoring.
 6. ⬜ **Cozy polish** — make it playful and good-looking; final UX pass.
 
@@ -100,16 +100,40 @@ flowchart LR
   features: `current_user` (raises 401) and `current_user_optional` (returns
   None). Username rules: 3–32 chars, `[A-Za-z0-9_.-]`; password ≥ 6 chars.
 
+- **2026-06-18** — Chat: chose to **extend the room WebSocket protocol** rather
+  than open a second socket or add a chat HTTP router. The room WS already
+  speaks typed messages (`{type:"stroke"}`, `{type:"clear"}`), so chat just adds
+  a `{type:"chat"}` kind — one connection, one auth path, one `RoomManager`
+  fan-out, and the chat literally rides beside the canvas. `004_chat.sql` adds
+  `messages` (room FK, `user_id`, denormalized `username` snapshot, `body`,
+  `created_at`). `app/chat.py` is the chat **data layer only** (no `router`):
+  `persist_message`, `load_recent_messages` (last 50, oldest-first),
+  `clean_body` (trim, drop blanks, cap 2000 chars). `app/rooms.py`'s WS handler
+  imports it: the `init` frame now carries `messages`, and a `{type:"chat",
+  "body":...}` is persisted then broadcast to **everyone incl. the sender** as
+  `{type:"chat","message":{id,user,body,created_at}}` (so ordering is identical
+  for all clients). Frontend adds a `.chat` sidebar in a `.room-body` grid
+  (canvas | 300px chat), reusing the existing room socket; messages render with
+  `textContent` (no HTML injection), autoscroll only when already near the
+  bottom. **Rooms race fix (latent bug surfaced by chat):** the WS now sends the
+  `init` frame **before** registering the socket in `RoomManager`, so a
+  concurrent peer's `presence` broadcast can never be delivered ahead of a
+  client's own `init` (the init roster includes the newcomer explicitly). This
+  removed a flaky ordering in `test_rooms` that the extra init DB query exposed.
+
 ## Current state
 
-- Foundation + Accounts + Rooms are in place and tested (`make test` → 20
-  passing). `make start` serves `http://127.0.0.1:8000/kanban-demo/` and now
+- Foundation + Accounts + Rooms + Chat are in place and tested (`make test` →
+  26 passing). `make start` serves `http://127.0.0.1:8000/kanban-demo/` and
   auto-migrates on startup (see the outer-app lifespan fix in the decisions
   log). Verified the wow moment live: two tabs in the same room, a stroke drawn
   in one renders in the other in real time, and a refresh replays the drawing.
+  **Chat verified live too:** two tabs in the same room, a message typed in one
+  appears in the other instantly (both directions), and history replays on
+  reload.
 - DB migrations: `001_init.sql` (baseline `app_meta`), `002_accounts.sql`
-  (`users`, `sessions`), `003_rooms.sql` (`rooms`, `strokes`). Next migration
-  should be `004_*`.
+  (`users`, `sessions`), `003_rooms.sql` (`rooms`, `strokes`), `004_chat.sql`
+  (`messages`). Next migration should be `005_*`.
 - Accounts work end to end: `app/auth.py` exposes `POST /auth/signup`,
   `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, plus importable
   `current_user` / `current_user_optional` dependencies (reusable for both HTTP
@@ -121,12 +145,15 @@ flowchart LR
   (create/join + list) → shared canvas with color/swatches/brush-size/clear and
   a live "who's here" line, navigated via a `#room=<slug>` hash. All client URLs
   (incl. `ws://`/`wss://`) are built from `window.__BASE_PATH__`.
-- **For the next cards (chat, pictionary):** follow the same pattern —
-  `app/chat.py` / `app/pictionary.py` exposing `router`, auth via
-  `current_user`, WS auth via `current_user_optional(websocket)`. The chat panel
-  is meant to sit *beside* the canvas in the room view (`static/index.html`
-  `#room` section); Pictionary builds on rooms (a per-room game: secret word,
-  drawer/guesser roles, scoring). The in-memory `RoomManager` in `app/rooms.py`
-  is a reference for per-room WS fan-out — chat can mirror it or you can import
-  ideas from it. Strokes/rooms tables already exist; add a `004_*` migration for
-  chat messages / game state.
+- Chat lives end to end: `app/chat.py` (data layer), `messages` table, and the
+  `{type:"chat"}` extension to the room WS in `app/rooms.py`. The frontend chat
+  sidebar sits beside the canvas in the room view (`#room` → `.room-body`).
+- **For the next card (Pictionary):** follow the same pattern — `app/pictionary.py`
+  exposing `router`, auth via `current_user`, and (if it needs realtime) either
+  another `{type:"..."}` extension to the room WS or its own per-room channel.
+  Pictionary builds on rooms (a per-room game: secret word, drawer/guesser
+  roles, scoring) — add a `005_*` migration for game state. The chat work is a
+  good template: extending the typed-WS protocol kept everything on one socket,
+  and the `RoomManager` in `app/rooms.py` is the reference for per-room fan-out.
+  Note the **init-before-register** ordering in `room_ws` if you add more frame
+  types — it's what guarantees `init` arrives first.

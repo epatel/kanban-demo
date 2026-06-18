@@ -16,16 +16,23 @@ every *other* connection in the same room, so all peers render it immediately.
 On connect we replay all stored strokes for the room so a late joiner sees the
 existing drawing, then we broadcast an updated presence roster.
 
+Chat (milestone 4) rides on this same socket rather than opening a second one —
+the room WS already speaks typed messages, so chat just adds a `{"type":"chat"}`
+kind. Persistence lives in `app.chat`; the fan-out reuses this RoomManager.
+
 Wire protocol (JSON text frames)
-    server -> client  {"type":"init","strokes":[<payload>...],"members":[name...]}
+    server -> client  {"type":"init","strokes":[...],"messages":[...],"members":[name...]}
     server -> client  {"type":"presence","members":[name...]}
     client -> server  {"type":"stroke","stroke":{...}}   broadcast + persisted
     server -> client  {"type":"stroke","stroke":{...},"user":name}
     client -> server  {"type":"clear"}                    wipes the room canvas
     server -> client  {"type":"clear","user":name}
+    client -> server  {"type":"chat","body":"hello"}      broadcast + persisted
+    server -> client  {"type":"chat","message":{...}}
 
 A "stroke" payload is a normalized line segment so it renders identically on any
 canvas size: {"x0","y0","x1","y1" in 0..1, "color":"#rrggbb", "size":px}.
+A "message" is {"id","user","body","created_at"}.
 """
 from __future__ import annotations
 
@@ -36,7 +43,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, field_validator
 
-from . import db
+from . import chat, db
 from .auth import current_user, current_user_optional
 
 router = APIRouter()
@@ -237,20 +244,30 @@ async def room_ws(websocket: WebSocket, slug: str) -> None:
         return
 
     await websocket.accept()
-    _MANAGER.add(slug, websocket, user["username"])
 
     try:
-        # Replay the existing drawing so this client is in sync.
+        # Send the init frame BEFORE registering this socket in the manager.
+        # That guarantees `init` is always the very first frame the client
+        # receives — a concurrent peer's `presence` broadcast can't be delivered
+        # to a connection that isn't in the manager yet, so there's no race
+        # where presence jumps ahead of init. The init roster therefore includes
+        # this newcomer explicitly (it's not yet in the manager's roster).
+        roster = _MANAGER.roster(slug)
+        if user["username"] not in roster:
+            roster = roster + [user["username"]]
         await websocket.send_text(
             json.dumps(
                 {
                     "type": "init",
                     "strokes": load_strokes(room["id"]),
-                    "members": _MANAGER.roster(slug),
+                    "messages": chat.load_recent_messages(room["id"]),
+                    "members": roster,
                 }
             )
         )
-        # Let everyone (including the newcomer) refresh the roster.
+        # Now join the room and let everyone (including the newcomer) refresh
+        # the roster from the authoritative manager state.
+        _MANAGER.add(slug, websocket, user["username"])
         await _MANAGER.broadcast(
             slug, {"type": "presence", "members": _MANAGER.roster(slug)}
         )
@@ -277,6 +294,18 @@ async def room_ws(websocket: WebSocket, slug: str) -> None:
                 clear_strokes(room["id"])
                 await _MANAGER.broadcast(
                     slug, {"type": "clear", "user": user["username"]}
+                )
+            elif mtype == "chat":
+                body = chat.clean_body(msg.get("body"))
+                if body is None:
+                    continue
+                message = chat.persist_message(
+                    room["id"], user["id"], user["username"], body
+                )
+                # Broadcast to everyone, including the sender, so the message
+                # appears identically for all and stays in send order.
+                await _MANAGER.broadcast(
+                    slug, {"type": "chat", "message": message}
                 )
     except WebSocketDisconnect:
         pass

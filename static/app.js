@@ -47,6 +47,11 @@
     clear: document.getElementById("clear"),
     connStatus: document.getElementById("conn-status"),
     canvas: document.getElementById("canvas"),
+    // chat
+    chatLog: document.getElementById("chat-log"),
+    chatEmpty: document.getElementById("chat-empty"),
+    chatForm: document.getElementById("chat-form"),
+    chatInput: document.getElementById("chat-input"),
   };
 
   let mode = "login"; // or "signup"
@@ -332,6 +337,53 @@
       members.length === 1 ? members[0] : members.join(", ");
   }
 
+  // ---- Chat beside the canvas ---------------------------------------------
+  function resetChat() {
+    el.chatLog.innerHTML = "";
+    el.chatEmpty.hidden = false;
+  }
+
+  function appendMessage(message) {
+    if (!message || typeof message.body !== "string") return;
+    el.chatEmpty.hidden = true;
+    const li = document.createElement("li");
+    li.className = "chat-msg";
+    if (currentUser && message.user === currentUser.username) {
+      li.classList.add("me");
+    }
+    const user = document.createElement("span");
+    user.className = "chat-user";
+    user.textContent = message.user || "someone";
+    const body = document.createElement("span");
+    body.className = "chat-body";
+    body.textContent = message.body; // textContent escapes — no HTML injection
+    li.appendChild(user);
+    li.appendChild(body);
+    // Autoscroll only if the user is already near the bottom, so reading older
+    // messages isn't interrupted by new arrivals.
+    const nearBottom =
+      el.chatLog.scrollHeight - el.chatLog.scrollTop - el.chatLog.clientHeight <
+      60;
+    el.chatLog.appendChild(li);
+    if (nearBottom) el.chatLog.scrollTop = el.chatLog.scrollHeight;
+  }
+
+  function renderHistory(messages) {
+    resetChat();
+    (messages || []).forEach(appendMessage);
+    el.chatLog.scrollTop = el.chatLog.scrollHeight;
+  }
+
+  el.chatForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const body = el.chatInput.value.trim();
+    if (!body) return;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "chat", body }));
+      el.chatInput.value = "";
+    }
+  });
+
   function closeSocket() {
     if (socket) {
       try {
@@ -360,6 +412,7 @@
     requestAnimationFrame(redrawAll);
     setTimeout(redrawAll, 60);
     updateBrushPreview();
+    resetChat();
 
     // Fetch room metadata so we can show a friendly name.
     try {
@@ -395,6 +448,9 @@
         strokeBuffer = (msg.strokes || []).slice();
         redrawAll();
         renderMembers(msg.members);
+        renderHistory(msg.messages);
+      } else if (msg.type === "chat") {
+        appendMessage(msg.message);
       } else if (msg.type === "stroke") {
         strokeBuffer.push(msg.stroke);
         drawSegment(msg.stroke);
