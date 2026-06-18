@@ -60,7 +60,7 @@ flowchart LR
 2. ✅ **Accounts** — sign up / log in / log out, sessions, `current_user`.
 3. ✅ **Rooms + shared canvas** — create/join rooms, live strokes over WebSocket.
 4. ✅ **Chat** — realtime chat beside the canvas.
-5. ⬜ **Pictionary mode** — secret word, drawer/guesser roles, scoring.
+5. ✅ **Pictionary mode** — secret word, drawer/guesser roles, scoring.
 6. ⬜ **Cozy polish** — make it playful and good-looking; final UX pass.
 
 ## Decisions log
@@ -100,6 +100,40 @@ flowchart LR
   features: `current_user` (raises 401) and `current_user_optional` (returns
   None). Username rules: 3–32 chars, `[A-Za-z0-9_.-]`; password ≥ 6 chars.
 
+- **2026-06-18** — Pictionary: followed the chat precedent and **extended the
+  room WebSocket** again rather than opening a second socket. `005_pictionary.sql`
+  adds `games` (room FK, `drawer_user_id` + denormalized `drawer_username`,
+  `secret_word`, `state` `active`/`ended`, `winner_*`, `round_started_at`,
+  `ended_at`), `scores` (UNIQUE per `room_id,user_id`, upserted points), and
+  `guesses` (every guess, with a `correct` flag). `app/pictionary.py` is BOTH the
+  game logic/data layer AND a tiny `router` (per the card's requirement): it
+  exposes `GET /rooms/{slug}/pictionary` (current state, word hidden unless you're
+  the drawer) and a 45-word built-in `WORD_LIST`. **The secret never leaks:**
+  `public_state(room_id, for_username)` adds the `word` key *only* when the
+  recipient is the drawer; everyone else gets `masked` (`"_ _ _"`) + `word_length`.
+  Because broadcast is normally one-message-to-all, the room WS uses a new
+  `RoomManager.send_personalized(slug, build)` to give each socket its own frame
+  (drawer sees the word, guessers don't). WS protocol additions:
+  `{type:"pictionary_start"}` (sender becomes drawer, canvas cleared, new round),
+  `{type:"pictionary","state":{...}}` (per-recipient), and
+  `{type:"pictionary","result":{...}}` (round outcome, broadcast to all — reveals
+  the word *after* the round ends). **Guesses ride the existing `{type:"chat"}`
+  message:** during an active round a non-drawer's chat body is checked against
+  the word (case/space-insensitive); a correct guess scores (guesser
+  `GUESS_POINTS=2`, drawer `DRAWER_POINTS=1`), ends the round, broadcasts the
+  result, then **rotates to the next connected member** (`next_drawer` over
+  `RoomManager.members`) and auto-starts a fresh round. The winning guess is NOT
+  echoed to chat so the word isn't spoiled in the log. **Draw lock:** during an
+  active round the WS drops `stroke`/`clear` from anyone but the drawer, and the
+  frontend disables the canvas + shows a striped overlay for guessers. To track
+  per-user identity for rotation/draw-lock, `RoomManager` now stores
+  `{username,id}` per socket (was username-only) — `roster()` still returns
+  usernames so existing tests are unaffected. Frontend adds a game bar (Start
+  Pictionary / New round, drawer's word or masked hint, count-up timer,
+  result banner, live scoreboard). Verified live in two tabs using **two hosts**
+  (`127.0.0.1` + `localhost`) so each tab has its own session cookie = two real
+  users: alice drew "volcano", bob guessed it in chat, scores went bob 2 / alice
+  1, and the round rotated to bob with a fresh hidden word.
 - **2026-06-18** — Chat: chose to **extend the room WebSocket protocol** rather
   than open a second socket or add a chat HTTP router. The room WS already
   speaks typed messages (`{type:"stroke"}`, `{type:"clear"}`), so chat just adds
@@ -123,17 +157,22 @@ flowchart LR
 
 ## Current state
 
-- Foundation + Accounts + Rooms + Chat are in place and tested (`make test` →
-  26 passing). `make start` serves `http://127.0.0.1:8000/kanban-demo/` and
-  auto-migrates on startup (see the outer-app lifespan fix in the decisions
-  log). Verified the wow moment live: two tabs in the same room, a stroke drawn
-  in one renders in the other in real time, and a refresh replays the drawing.
-  **Chat verified live too:** two tabs in the same room, a message typed in one
-  appears in the other instantly (both directions), and history replays on
-  reload.
+- Foundation + Accounts + Rooms + Chat + **Pictionary** are in place and tested
+  (`make test` → **36 passing**). `make start` serves
+  `http://127.0.0.1:8000/kanban-demo/` and auto-migrates on startup (see the
+  outer-app lifespan fix in the decisions log). Verified the wow moment live:
+  two tabs in the same room, a stroke drawn in one renders in the other in real
+  time, and a refresh replays the drawing. **Chat verified live too.**
+  **Pictionary verified live too:** two tabs as two real users (point one tab at
+  `127.0.0.1` and the other at `localhost` so each has its own session cookie) —
+  start a round, the drawer sees the word while the guesser sees only a masked
+  hint, the drawer's strokes appear on the guesser's locked canvas, a correct
+  chat guess scores + announces the winner + rotates the drawer for the next
+  round.
 - DB migrations: `001_init.sql` (baseline `app_meta`), `002_accounts.sql`
   (`users`, `sessions`), `003_rooms.sql` (`rooms`, `strokes`), `004_chat.sql`
-  (`messages`). Next migration should be `005_*`.
+  (`messages`), `005_pictionary.sql` (`games`, `scores`, `guesses`). Next
+  migration should be `006_*`.
 - Accounts work end to end: `app/auth.py` exposes `POST /auth/signup`,
   `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, plus importable
   `current_user` / `current_user_optional` dependencies (reusable for both HTTP
@@ -148,12 +187,19 @@ flowchart LR
 - Chat lives end to end: `app/chat.py` (data layer), `messages` table, and the
   `{type:"chat"}` extension to the room WS in `app/rooms.py`. The frontend chat
   sidebar sits beside the canvas in the room view (`#room` → `.room-body`).
-- **For the next card (Pictionary):** follow the same pattern — `app/pictionary.py`
-  exposing `router`, auth via `current_user`, and (if it needs realtime) either
-  another `{type:"..."}` extension to the room WS or its own per-room channel.
-  Pictionary builds on rooms (a per-room game: secret word, drawer/guesser
-  roles, scoring) — add a `005_*` migration for game state. The chat work is a
-  good template: extending the typed-WS protocol kept everything on one socket,
-  and the `RoomManager` in `app/rooms.py` is the reference for per-room fan-out.
-  Note the **init-before-register** ordering in `room_ws` if you add more frame
-  types — it's what guarantees `init` arrives first.
+- Pictionary lives end to end: `app/pictionary.py` (game logic/data layer +
+  `GET /rooms/{slug}/pictionary` router), `games`/`scores`/`guesses` tables, and
+  the `pictionary_start`/`pictionary` extensions to the room WS in `app/rooms.py`.
+  Frontend adds the `#game` bar (start/new-round button, drawer word or masked
+  hint, count-up timer, result banner, scoreboard) and a `.draw-lock` overlay
+  that disables the canvas for non-drawers. The room `init` frame now also
+  carries a `pictionary` state object so a fresh/late join sees the current round.
+- **For the next card (Cozy polish, milestone 6):** the four feature routers
+  (auth/rooms/chat/pictionary) and the SPA frontend (`static/`) are stable and
+  fully tested — polish is mostly CSS/UX (the `:root` palette in `style.css`,
+  the game bar + scoreboard layout, mobile breakpoints) plus optional niceties
+  (round timer/auto-skip if a round stalls, sound/animation on a correct guess,
+  empty-state copy). No schema change should be needed; if one is, it's `006_*`.
+  Keep building URLs from `window.__BASE_PATH__` and run `make test` (36) before
+  finishing. Note the **init-before-register** ordering in `room_ws` and the
+  per-recipient `RoomManager.send_personalized` (Pictionary) if you touch the WS.

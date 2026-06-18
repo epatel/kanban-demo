@@ -52,12 +52,27 @@
     chatEmpty: document.getElementById("chat-empty"),
     chatForm: document.getElementById("chat-form"),
     chatInput: document.getElementById("chat-input"),
+    // pictionary
+    gameStart: document.getElementById("pictionary-start"),
+    gameStatus: document.getElementById("game-status"),
+    gameRole: document.getElementById("game-role"),
+    gameWord: document.getElementById("game-word"),
+    gameTimer: document.getElementById("game-timer"),
+    gameResult: document.getElementById("game-result"),
+    scoreboard: document.getElementById("scoreboard"),
+    scoreList: document.getElementById("score-list"),
+    drawLock: document.getElementById("draw-lock"),
   };
 
   let mode = "login"; // or "signup"
   let currentUser = null;
   let socket = null;
   let currentSlug = null;
+  // Pictionary: latest game state, whether the local user may draw, and the
+  // count-up timer handle.
+  let game = null;
+  let canDraw = true;
+  let timerHandle = null;
 
   // ---- View switching ------------------------------------------------------
   function show(view) {
@@ -259,6 +274,7 @@
   }
 
   function startDraw(event) {
+    if (!canDraw) return; // only the drawer may draw during a round
     event.preventDefault();
     drawing = true;
     last = pointerPos(event);
@@ -270,7 +286,7 @@
   }
 
   function moveDraw(event) {
-    if (!drawing) return;
+    if (!drawing || !canDraw) return;
     event.preventDefault();
     const pos = pointerPos(event);
     const stroke = {
@@ -384,6 +400,135 @@
     }
   });
 
+  // ---- Pictionary game -----------------------------------------------------
+  function resetGame() {
+    game = null;
+    canDraw = true;
+    stopTimer();
+    el.drawLock.hidden = true;
+    el.gameStatus.hidden = true;
+    el.gameResult.hidden = true;
+    el.scoreboard.hidden = true;
+    el.gameRole.textContent = "";
+    el.gameWord.textContent = "";
+    el.gameTimer.textContent = "";
+    el.scoreList.innerHTML = "";
+    el.gameStart.disabled = false;
+    el.chatInput.placeholder = "Type a message…";
+  }
+
+  el.gameStart.addEventListener("click", () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "pictionary_start" }));
+    }
+  });
+
+  function renderPictionary(state) {
+    game = state || null;
+    updateScoreboard(state && state.scores);
+
+    if (!state || state.phase !== "active") {
+      // Idle: free-draw for everyone, no active round.
+      canDraw = true;
+      stopTimer();
+      el.drawLock.hidden = true;
+      el.gameStatus.hidden = true;
+      el.gameStart.disabled = false;
+      el.gameStart.textContent = "🎯 Start Pictionary";
+      el.chatInput.placeholder = "Type a message…";
+      return;
+    }
+
+    // Active round.
+    el.gameStatus.hidden = false;
+    el.gameStart.disabled = false;
+    el.gameStart.textContent = "🔄 New round";
+    const isDrawer = !!state.drawer_is_you;
+    canDraw = isDrawer;
+    el.drawLock.hidden = isDrawer;
+
+    if (isDrawer) {
+      el.gameRole.textContent = "✏️ You're drawing:";
+      el.gameWord.textContent = state.word || "";
+      el.gameWord.className = "game-word reveal";
+      el.chatInput.placeholder = "You're the drawer — no peeking 🤫";
+    } else {
+      el.gameRole.textContent = `👀 ${state.drawer} is drawing — guess it!`;
+      el.gameWord.textContent =
+        (state.masked || "") + `  (${state.word_length || 0})`;
+      el.gameWord.className = "game-word hint";
+      el.chatInput.placeholder = "Type your guess…";
+    }
+    startTimer(state.round_started_at);
+  }
+
+  function showResult(result) {
+    if (!result) return;
+    const who = result.winner;
+    el.gameResult.hidden = false;
+    if (who) {
+      const youWon = currentUser && who === currentUser.username;
+      el.gameResult.textContent = youWon
+        ? `🎉 You guessed it! The word was “${result.word}”.`
+        : `🎉 ${who} guessed it! The word was “${result.word}”.`;
+    } else {
+      el.gameResult.textContent = `⏱ Round over — the word was “${result.word}”.`;
+    }
+    updateScoreboard(result.scores);
+    // Clear the banner after a short while; the next state frame also refreshes.
+    clearTimeout(showResult._t);
+    showResult._t = setTimeout(() => {
+      el.gameResult.hidden = true;
+    }, 6000);
+  }
+
+  function updateScoreboard(scores) {
+    if (!scores || !scores.length) {
+      el.scoreboard.hidden = true;
+      el.scoreList.innerHTML = "";
+      return;
+    }
+    el.scoreboard.hidden = false;
+    el.scoreList.innerHTML = "";
+    scores.forEach((s) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "score-name";
+      name.textContent = s.username;
+      if (currentUser && s.username === currentUser.username) {
+        li.classList.add("me");
+      }
+      const pts = document.createElement("span");
+      pts.className = "score-pts";
+      pts.textContent = s.points;
+      li.appendChild(name);
+      li.appendChild(pts);
+      el.scoreList.appendChild(li);
+    });
+  }
+
+  function startTimer(startedAt) {
+    stopTimer();
+    // round_started_at is a UTC "YYYY-MM-DD HH:MM:SS" string from SQLite.
+    const start = startedAt ? Date.parse(startedAt.replace(" ", "T") + "Z") : NaN;
+    const tick = () => {
+      const base = isNaN(start) ? Date.now() : start;
+      const secs = Math.max(0, Math.floor((Date.now() - base) / 1000));
+      const m = Math.floor(secs / 60);
+      const s = String(secs % 60).padStart(2, "0");
+      el.gameTimer.textContent = `⏱ ${m}:${s}`;
+    };
+    tick();
+    timerHandle = setInterval(tick, 1000);
+  }
+
+  function stopTimer() {
+    if (timerHandle) {
+      clearInterval(timerHandle);
+      timerHandle = null;
+    }
+  }
+
   function closeSocket() {
     if (socket) {
       try {
@@ -393,6 +538,7 @@
       socket = null;
     }
     currentSlug = null;
+    stopTimer();
   }
 
   async function enterRoom(slug) {
@@ -413,6 +559,7 @@
     setTimeout(redrawAll, 60);
     updateBrushPreview();
     resetChat();
+    resetGame();
 
     // Fetch room metadata so we can show a friendly name.
     try {
@@ -449,6 +596,10 @@
         redrawAll();
         renderMembers(msg.members);
         renderHistory(msg.messages);
+        renderPictionary(msg.pictionary);
+      } else if (msg.type === "pictionary") {
+        if (msg.result) showResult(msg.result);
+        if (msg.state) renderPictionary(msg.state);
       } else if (msg.type === "chat") {
         appendMessage(msg.message);
       } else if (msg.type === "stroke") {

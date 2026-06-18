@@ -359,6 +359,95 @@ input:focus {
 .chat-form input:focus { outline: none; border-color: var(--accent-2); }
 .chat-form .btn { white-space: nowrap; padding: 0.55rem 0.9rem; }
 
+/* --- Pictionary game panel --- */
+.game {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  background: var(--card);
+  padding: 0.7rem 1rem;
+  border-radius: 16px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.07);
+}
+.game-main {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.game .btn.primary { margin-top: 0; }
+.game-status {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+.game-role { color: var(--muted); font-size: 0.92rem; }
+.game-word {
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-size: 1.1rem;
+}
+.game-word.reveal { color: var(--accent); }
+.game-word.hint { color: var(--ink); font-family: ui-monospace, monospace; }
+.game-timer {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2);
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+.game-result {
+  margin: 0;
+  font-weight: 700;
+  color: #5fb86b;
+  font-size: 0.95rem;
+}
+
+/* Scoreboard pinned to the right of the game bar. */
+.scoreboard { min-width: 150px; }
+.scoreboard h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.scoreboard ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+.scoreboard li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 8px;
+}
+.scoreboard li.me { background: #fff2e8; font-weight: 700; }
+.score-pts { font-weight: 700; color: var(--accent); }
+
+/* Overlay that blocks (and signals) drawing for non-drawers during a round. */
+.canvas-wrap { position: relative; }
+.draw-lock {
+  position: absolute;
+  inset: 0;
+  cursor: not-allowed;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(91, 141, 239, 0.04),
+    rgba(91, 141, 239, 0.04) 12px,
+    rgba(91, 141, 239, 0.08) 12px,
+    rgba(91, 141, 239, 0.08) 24px
+  );
+}
+
 /* The room view wants the full stage width, not centered. */
 .stage:has(#room:not([hidden])) { place-items: start center; }
 

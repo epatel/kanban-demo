@@ -17,14 +17,18 @@
 ## Current state (see `../project-plan.md` for the full picture)
 
 - ✅ Milestone 1 (Foundation), ✅ 2 (Accounts), ✅ 3 (Rooms + shared canvas),
-  ✅ 4 (Chat beside the canvas).
-- Live multiplayer drawing AND chat are verified working: two tabs, same room,
-  strokes and chat messages sync in real time over WebSockets; both replay on
-  reconnect.
-- Chat was built by **extending the room WebSocket** with a `{type:"chat"}`
-  message (one socket, one auth path) rather than a second connection — see the
-  Chat decision entry in `../project-plan.md`. New migration `004_chat.sql`
-  (`messages`); chat data layer in `app/chat.py`.
-- Next up: ⬜ 5 Pictionary, ⬜ 6 Cozy polish. Pictionary builds on
-  `app/rooms.py` — see the rooms/chat decision entries and the "next card" note
-  in `../project-plan.md`.
+  ✅ 4 (Chat beside the canvas), ✅ 5 (Pictionary mode).
+- Live multiplayer drawing, chat, AND Pictionary are verified working: two tabs,
+  same room, strokes/chat sync in real time over WebSockets and replay on
+  reconnect; a Pictionary round assigns a secret word to a drawer, hides it from
+  guessers, scores a correct chat guess, and rotates the drawer.
+- Pictionary was built by **extending the room WebSocket** again (one socket):
+  `{type:"pictionary_start"}` + per-recipient `{type:"pictionary","state"}` and a
+  broadcast `{type:"pictionary","result"}`; guesses ride the existing
+  `{type:"chat"}`. The secret word reaches **only the drawer** via a new
+  `RoomManager.send_personalized`. New migration `005_pictionary.sql`
+  (`games`/`scores`/`guesses`); logic + a `GET /rooms/{slug}/pictionary` router
+  in `app/pictionary.py`. `make test` → 36 passing. See the Pictionary decision
+  entry in `../project-plan.md`.
+- Next up: ⬜ 6 Cozy polish (final UX/visual pass) — see the "next card" note in
+  `../project-plan.md`.

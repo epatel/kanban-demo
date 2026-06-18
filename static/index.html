@@ -87,9 +87,27 @@
         <span class="conn" id="conn-status">connecting…</span>
       </div>
 
+      <!-- Pictionary game panel -->
+      <div class="game" id="game">
+        <div class="game-main">
+          <button class="btn primary" id="pictionary-start">🎯 Start Pictionary</button>
+          <div class="game-status" id="game-status" hidden>
+            <span class="game-role" id="game-role"></span>
+            <span class="game-word" id="game-word"></span>
+            <span class="game-timer" id="game-timer"></span>
+          </div>
+          <p class="game-result" id="game-result" hidden></p>
+        </div>
+        <div class="scoreboard" id="scoreboard" hidden>
+          <h4>🏆 Scores</h4>
+          <ul id="score-list"></ul>
+        </div>
+      </div>
+
       <div class="room-body">
         <div class="canvas-wrap">
           <canvas id="canvas"></canvas>
+          <div class="draw-lock" id="draw-lock" hidden></div>
         </div>
 
         <aside class="chat" id="chat">

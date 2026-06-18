@@ -30,6 +30,15 @@ Wire protocol (JSON text frames)
     client -> server  {"type":"chat","body":"hello"}      broadcast + persisted
     server -> client  {"type":"chat","message":{...}}
 
+Pictionary (milestone 5) also rides this socket. Logic/persistence lives in
+`app.pictionary`; this handler wires it in:
+    client -> server  {"type":"pictionary_start"}         sender becomes drawer
+    server -> client  {"type":"pictionary","state":{...}} per-recipient state
+    server -> client  {"type":"pictionary","result":{...}} round outcome (all)
+During an active round a `{"type":"chat"}` body from a non-drawer is a guess; a
+correct one scores, ends the round, and rotates to the next drawer. Non-drawer
+strokes/clears are dropped so only the drawer can draw.
+
 A "stroke" payload is a normalized line segment so it renders identically on any
 canvas size: {"x0","y0","x1","y1" in 0..1, "color":"#rrggbb", "size":px}.
 A "message" is {"id","user","body","created_at"}.
@@ -43,7 +52,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, field_validator
 
-from . import chat, db
+from . import chat, db, pictionary
 from .auth import current_user, current_user_optional
 
 router = APIRouter()
@@ -165,11 +174,14 @@ class RoomManager:
     """Tracks live WebSocket connections per room slug."""
 
     def __init__(self) -> None:
-        # slug -> {websocket: username}
-        self._rooms: dict[str, dict[WebSocket, str]] = {}
+        # slug -> {websocket: {"username": str, "id": int}}
+        self._rooms: dict[str, dict[WebSocket, dict]] = {}
 
-    def add(self, slug: str, ws: WebSocket, username: str) -> None:
-        self._rooms.setdefault(slug, {})[ws] = username
+    def add(self, slug: str, ws: WebSocket, user: dict) -> None:
+        self._rooms.setdefault(slug, {})[ws] = {
+            "username": user["username"],
+            "id": user["id"],
+        }
 
     def remove(self, slug: str, ws: WebSocket) -> None:
         members = self._rooms.get(slug)
@@ -185,9 +197,19 @@ class RoomManager:
     def roster(self, slug: str) -> list[str]:
         # Distinct usernames currently connected (a user may have many tabs).
         seen: list[str] = []
-        for name in self._rooms.get(slug, {}).values():
-            if name not in seen:
-                seen.append(name)
+        for info in self._rooms.get(slug, {}).values():
+            if info["username"] not in seen:
+                seen.append(info["username"])
+        return seen
+
+    def members(self, slug: str) -> list[dict]:
+        """Distinct connected users as {"username","id"} dicts (rotation order)."""
+        seen: list[dict] = []
+        names: set[str] = set()
+        for info in self._rooms.get(slug, {}).values():
+            if info["username"] not in names:
+                names.add(info["username"])
+                seen.append({"username": info["username"], "id": info["id"]})
         return seen
 
     async def broadcast(
@@ -204,8 +226,37 @@ class RoomManager:
                 # their own disconnect handling.
                 pass
 
+    async def send_personalized(self, slug: str, build) -> None:
+        """Send each connection a frame tailored to its recipient.
+
+        `build(info)` receives the recipient's {"username","id"} dict and
+        returns the message dict to send. Used by Pictionary so the secret word
+        reaches only the drawer's connection(s).
+        """
+        for ws, info in list(self._rooms.get(slug, {}).items()):
+            try:
+                await ws.send_text(json.dumps(build(info)))
+            except Exception:
+                pass
+
 
 _MANAGER = RoomManager()
+
+
+# --- Pictionary fan-out helpers -------------------------------------------
+async def _broadcast_game_state(slug: str, room_id: int) -> None:
+    """Send every connection its own Pictionary state frame.
+
+    Per-recipient because the secret word must reach only the drawer; everyone
+    else gets a masked hint (see `pictionary.public_state`).
+    """
+    await _MANAGER.send_personalized(
+        slug,
+        lambda info: {
+            "type": "pictionary",
+            "state": pictionary.public_state(room_id, info["username"]),
+        },
+    )
 
 
 # --- HTTP routes -----------------------------------------------------------
@@ -262,12 +313,15 @@ async def room_ws(websocket: WebSocket, slug: str) -> None:
                     "strokes": load_strokes(room["id"]),
                     "messages": chat.load_recent_messages(room["id"]),
                     "members": roster,
+                    "pictionary": pictionary.public_state(
+                        room["id"], user["username"]
+                    ),
                 }
             )
         )
         # Now join the room and let everyone (including the newcomer) refresh
         # the roster from the authoritative manager state.
-        _MANAGER.add(slug, websocket, user["username"])
+        _MANAGER.add(slug, websocket, user)
         await _MANAGER.broadcast(
             slug, {"type": "presence", "members": _MANAGER.roster(slug)}
         )
@@ -284,6 +338,12 @@ async def room_ws(websocket: WebSocket, slug: str) -> None:
                 stroke = msg.get("stroke")
                 if not isinstance(stroke, dict):
                     continue
+                # During an active Pictionary round only the drawer may draw;
+                # silently drop strokes from guessers so they can't doodle the
+                # answer onto the canvas.
+                game = pictionary.current_game(room["id"])
+                if game is not None and user["id"] != game["drawer_user_id"]:
+                    continue
                 persist_stroke(room["id"], user["id"], stroke)
                 await _MANAGER.broadcast(
                     slug,
@@ -291,14 +351,78 @@ async def room_ws(websocket: WebSocket, slug: str) -> None:
                     exclude=websocket,
                 )
             elif mtype == "clear":
+                # Likewise, only the drawer (or anyone when idle) may clear.
+                game = pictionary.current_game(room["id"])
+                if game is not None and user["id"] != game["drawer_user_id"]:
+                    continue
                 clear_strokes(room["id"])
                 await _MANAGER.broadcast(
                     slug, {"type": "clear", "user": user["username"]}
                 )
+            elif mtype == "pictionary_start":
+                # The sender becomes the drawer for a fresh round.
+                game = pictionary.start_round(
+                    room["id"], user["id"], user["username"]
+                )
+                # Fresh canvas for the new round.
+                clear_strokes(room["id"])
+                await _MANAGER.broadcast(
+                    slug, {"type": "clear", "user": user["username"]}
+                )
+                await _broadcast_game_state(slug, room["id"])
             elif mtype == "chat":
                 body = chat.clean_body(msg.get("body"))
                 if body is None:
                     continue
+                game = pictionary.current_game(room["id"])
+                # An active round turns chat into guessing — but the drawer's
+                # own messages are never treated as guesses.
+                if game is not None and user["id"] != game["drawer_user_id"]:
+                    correct = pictionary.is_correct_guess(game["secret_word"], body)
+                    pictionary.record_guess(
+                        game["id"], user["id"], user["username"], body, correct
+                    )
+                    if correct:
+                        # Score the win, end the round, announce, then rotate to
+                        # the next drawer and start a fresh round. The winning
+                        # guess is NOT echoed as chat so the word isn't spoiled
+                        # in the log before the result banner shows it.
+                        pictionary.award_points(
+                            room["id"], user["id"], user["username"],
+                            pictionary.GUESS_POINTS,
+                        )
+                        pictionary.award_points(
+                            room["id"], game["drawer_user_id"],
+                            game["drawer_username"], pictionary.DRAWER_POINTS,
+                        )
+                        pictionary.end_round(
+                            game["id"], user["id"], user["username"]
+                        )
+                        await _MANAGER.broadcast(
+                            slug,
+                            {
+                                "type": "pictionary",
+                                "result": pictionary.result_payload(
+                                    game,
+                                    user["username"],
+                                    pictionary.get_scores(room["id"]),
+                                ),
+                            },
+                        )
+                        # Rotate to the next connected player and start over.
+                        nxt = pictionary.next_drawer(
+                            _MANAGER.members(slug), game["drawer_username"]
+                        )
+                        if nxt is not None:
+                            pictionary.start_round(
+                                room["id"], nxt["id"], nxt["username"]
+                            )
+                            clear_strokes(room["id"])
+                            await _MANAGER.broadcast(
+                                slug, {"type": "clear", "user": nxt["username"]}
+                            )
+                            await _broadcast_game_state(slug, room["id"])
+                        continue  # don't also broadcast the guess as chat
                 message = chat.persist_message(
                     room["id"], user["id"], user["username"], body
                 )
