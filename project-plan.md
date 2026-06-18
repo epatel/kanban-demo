@@ -58,7 +58,7 @@ flowchart LR
 1. ✅ **Foundation** — repo skeleton, Makefile, `.venv`, migration runner,
    path-prefix mount, healthz, placeholder frontend, tests. *(this card)*
 2. ✅ **Accounts** — sign up / log in / log out, sessions, `current_user`.
-3. ⬜ **Rooms + shared canvas** — create/join rooms, live strokes over WebSocket.
+3. ✅ **Rooms + shared canvas** — create/join rooms, live strokes over WebSocket.
 4. ⬜ **Chat** — realtime chat beside the canvas.
 5. ⬜ **Pictionary mode** — secret word, drawer/guesser roles, scoring.
 6. ⬜ **Cozy polish** — make it playful and good-looking; final UX pass.
@@ -70,6 +70,26 @@ flowchart LR
   Starlette app so the prefix covers routes, WS, and static. Migration runner
   records applied files in `schema_migrations`. Password hashing left to the
   Accounts task (prefer stdlib `hashlib.pbkdf2_hmac` to avoid heavy deps).
+- **2026-06-18** — Rooms: `003_rooms.sql` adds `rooms` (unique `slug`, display
+  `name`, `created_by`) and `strokes` (room FK, user, JSON `payload`,
+  `created_at`) so late joiners replay the drawing. `app/rooms.py` exposes
+  `POST /rooms` (create-or-join by name — slugified, idempotent), `GET /rooms`
+  (list), `GET /rooms/{slug}/info` (metadata + live roster), and the WebSocket
+  `GET /rooms/{slug}/ws`. All require `current_user`; the WS authenticates from
+  the same `doodle_session` cookie (Starlette `WebSocket.cookies` reuses
+  `current_user_optional`). An in-memory `RoomManager` tracks connections per
+  slug; each incoming stroke is persisted then broadcast to *other* peers, and
+  on connect we replay all stored strokes + broadcast presence. **Stroke wire
+  format:** a normalized line *segment* `{x0,y0,x1,y1 in 0..1, color, size}`
+  (resolution-independent), sent live on `pointermove`. There's also a `clear`
+  action that wipes the room's strokes for everyone. Frontend is now a small
+  SPA router (auth → lobby → room) using a `#room=<slug>` hash so a room is a
+  shareable link; the canvas keeps a local stroke buffer and redraws from it on
+  resize/replay to stay crisp at any DPR. **Foundation fix:** mounted sub-apps
+  don't receive Starlette lifespan events, so the inner FastAPI `startup`
+  migration never ran under a path prefix (`make start` left the DB
+  un-migrated). `build_app()` now attaches a lifespan to the *outer* app that
+  runs migrations — DB features work live, not just in tests.
 - **2026-06-18** — Accounts: passwords hashed with stdlib
   `hashlib.pbkdf2_hmac` (sha256, 240k iterations, per-user 16-byte salt), stored
   as a self-describing `pbkdf2_sha256$iters$salt$hash` string — no bcrypt/passlib.
@@ -82,15 +102,31 @@ flowchart LR
 
 ## Current state
 
-- Foundation + Accounts are in place and tested (`make test` → 11 passing).
-  `make start` serves `http://127.0.0.1:8000/kanban-demo/`.
-- DB migrations: `001_init.sql` (baseline `app_meta`) and `002_accounts.sql`
-  (`users`, `sessions`). Next migration should be `003_*`.
+- Foundation + Accounts + Rooms are in place and tested (`make test` → 20
+  passing). `make start` serves `http://127.0.0.1:8000/kanban-demo/` and now
+  auto-migrates on startup (see the outer-app lifespan fix in the decisions
+  log). Verified the wow moment live: two tabs in the same room, a stroke drawn
+  in one renders in the other in real time, and a refresh replays the drawing.
+- DB migrations: `001_init.sql` (baseline `app_meta`), `002_accounts.sql`
+  (`users`, `sessions`), `003_rooms.sql` (`rooms`, `strokes`). Next migration
+  should be `004_*`.
 - Accounts work end to end: `app/auth.py` exposes `POST /auth/signup`,
   `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, plus importable
-  `current_user` / `current_user_optional` dependencies. Frontend (`static/`)
-  has a cozy log-in / sign-up card with tabbed modes, a signed-in top bar
-  showing the username + a log-out button, and an error message line. All client
-  URLs are built from `window.__BASE_PATH__`.
-- Rooms, chat, and pictionary are still TODO — those are the next cards. Room
-  endpoints/WebSockets should use `current_user` to identify the drawer.
+  `current_user` / `current_user_optional` dependencies (reusable for both HTTP
+  and WebSocket connections).
+- Rooms work end to end: `app/rooms.py` exposes `POST /rooms`, `GET /rooms`,
+  `GET /rooms/{slug}/info`, and the WebSocket `GET /rooms/{slug}/ws`. Strokes
+  are persisted to `strokes` and broadcast to peers; a live presence roster is
+  maintained in memory. Frontend (`static/`) is an SPA: auth card → room lobby
+  (create/join + list) → shared canvas with color/swatches/brush-size/clear and
+  a live "who's here" line, navigated via a `#room=<slug>` hash. All client URLs
+  (incl. `ws://`/`wss://`) are built from `window.__BASE_PATH__`.
+- **For the next cards (chat, pictionary):** follow the same pattern —
+  `app/chat.py` / `app/pictionary.py` exposing `router`, auth via
+  `current_user`, WS auth via `current_user_optional(websocket)`. The chat panel
+  is meant to sit *beside* the canvas in the room view (`static/index.html`
+  `#room` section); Pictionary builds on rooms (a per-room game: secret word,
+  drawer/guesser roles, scoring). The in-memory `RoomManager` in `app/rooms.py`
+  is a reference for per-room WS fan-out — chat can mirror it or you can import
+  ideas from it. Strokes/rooms tables already exist; add a `004_*` migration for
+  chat messages / game state.

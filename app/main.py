@@ -9,6 +9,8 @@ Feature tasks should add their routers via `include_feature_routers(api)` below
 rather than mounting things on the parent app directly — that keeps the prefix
 working automatically.
 """
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -73,10 +75,26 @@ def include_feature_routers(api: FastAPI) -> None:
 
 
 def build_app() -> Starlette:
-    """Build the outer app, mounting the API under PATH_PREFIX."""
+    """Build the outer app, mounting the API under PATH_PREFIX.
+
+    NOTE: Starlette does not propagate lifespan/startup events to *mounted*
+    sub-applications, so the inner FastAPI app's `@on_event("startup")` would
+    never fire under a path prefix — leaving the database un-migrated. We give
+    the outer app its own lifespan that runs the migrations so DB-backed
+    features work on `make start`, not just in tests.
+    """
     api = build_api()
     if config.PATH_PREFIX:
-        return Starlette(routes=[Mount(config.PATH_PREFIX, app=api)])
+
+        @asynccontextmanager
+        async def lifespan(_app: Starlette):
+            config.ensure_dirs()
+            db.run_migrations()
+            yield
+
+        return Starlette(
+            routes=[Mount(config.PATH_PREFIX, app=api)], lifespan=lifespan
+        )
     return api  # type: ignore[return-value]
 
 

@@ -10,12 +10,13 @@
   <header class="topbar" id="topbar" hidden>
     <span class="brand">🎨 Doodle Together</span>
     <div class="whoami">
+      <button id="to-lobby" class="btn ghost" hidden>← Lobby</button>
       <span class="hello">Hi, <strong id="who"></strong> 👋</span>
       <button id="logout" class="btn ghost">Log out</button>
     </div>
   </header>
 
-  <main class="stage">
+  <main class="stage" id="stage">
     <!-- Auth screen -->
     <section class="auth-card" id="auth" hidden>
       <h1 class="logo">🎨 Doodle Together</h1>
@@ -42,10 +43,53 @@
       </form>
     </section>
 
-    <!-- Signed-in welcome (placeholder until rooms land) -->
-    <section class="welcome" id="welcome" hidden>
-      <h1>Welcome back, <span id="welcome-name"></span> ✨</h1>
-      <p class="tagline">The studio is open. Rooms &amp; the shared canvas are coming next.</p>
+    <!-- Lobby: create or join a room -->
+    <section class="lobby" id="lobby" hidden>
+      <h1>Pick a room ✨</h1>
+      <p class="tagline">Make a new room or hop into one — anyone with the name can join.</p>
+
+      <form id="room-form" class="room-form" autocomplete="off">
+        <input id="room-name" type="text" required maxlength="60"
+               placeholder="Room name, e.g. cozy-cats" />
+        <button class="btn primary" type="submit">Join / Create</button>
+      </form>
+      <p class="msg" id="lobby-msg" role="alert"></p>
+
+      <div class="rooms-list" id="rooms-list">
+        <h2>Open rooms</h2>
+        <ul id="rooms-ul"></ul>
+        <p class="empty" id="rooms-empty" hidden>No rooms yet — be the first!</p>
+      </div>
+    </section>
+
+    <!-- Room: the shared canvas -->
+    <section class="room" id="room" hidden>
+      <div class="room-head">
+        <h2 class="room-title">🖌️ <span id="room-title-name"></span></h2>
+        <div class="presence">
+          <span class="dot"></span>
+          <span id="members"></span>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <label class="tool">
+          <span>Color</span>
+          <input type="color" id="color" value="#ff6f91" />
+        </label>
+        <div class="swatches" id="swatches"></div>
+        <label class="tool">
+          <span>Brush</span>
+          <input type="range" id="size" min="1" max="40" value="5" />
+        </label>
+        <span class="brush-preview" id="brush-preview"></span>
+        <button class="btn ghost" id="clear">🧹 Clear</button>
+        <span class="conn" id="conn-status">connecting…</span>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="canvas"></canvas>
+      </div>
     </section>
   </main>
 
