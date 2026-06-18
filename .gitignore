@@ -1,0 +1,16 @@
+# Agents dashboard workspace
+agents-lab/
+graphify-out/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# App data
+data/
+*.db
+
+# OS
+.DS_Store
