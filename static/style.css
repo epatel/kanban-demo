@@ -1,12 +1,19 @@
-/* Foundation styles. Feature tasks expand this into the full cozy theme. */
+/* Cozy theme. Foundation splash grew into the accounts UI; feature tasks
+   expand this further (lobby / canvas / chat). */
 :root {
   --bg: #fdf6ec;
   --ink: #3b3a39;
+  --muted: #7a766f;
   --accent: #ff8a5b;
   --accent-2: #5b8def;
+  --card: #ffffff;
+  --err: #d6455d;
 }
 
 * { box-sizing: border-box; }
+
+/* The `hidden` attribute must win over component display rules below. */
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -14,34 +21,131 @@ body {
   background: radial-gradient(circle at 30% 20%, #fff5e9, var(--bg));
   color: var(--ink);
   min-height: 100vh;
+}
+
+/* --- Top bar (signed in) --- */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1.4rem;
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
+}
+
+.brand { font-size: 1.15rem; font-weight: 700; }
+
+.whoami { display: flex; align-items: center; gap: 0.9rem; }
+.hello { color: var(--muted); }
+.hello strong { color: var(--ink); }
+
+/* --- Stage --- */
+.stage {
+  min-height: calc(100vh - 60px);
   display: grid;
   place-items: center;
+  padding: 2rem 1rem;
 }
 
-.splash {
+/* --- Auth card --- */
+.auth-card {
+  width: min(100%, 380px);
+  background: var(--card);
+  border-radius: 22px;
+  padding: 2rem 1.8rem 1.8rem;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.12);
   text-align: center;
-  padding: 2rem;
 }
 
-.splash h1 {
-  font-size: clamp(2.5rem, 6vw, 4rem);
-  margin: 0 0 0.5rem;
+.logo {
+  font-size: 1.9rem;
+  margin: 0 0 0.3rem;
 }
 
 .tagline {
-  font-size: 1.2rem;
-  color: #7a766f;
-  margin: 0 0 1.5rem;
+  color: var(--muted);
+  margin: 0 0 1.4rem;
+  font-size: 0.98rem;
 }
 
-.status {
-  display: inline-block;
-  padding: 0.5rem 1rem;
+.tabs {
+  display: flex;
+  gap: 0.4rem;
+  background: #f3ede3;
+  padding: 0.3rem;
   border-radius: 999px;
-  background: #fff;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
-  font-weight: 600;
+  margin-bottom: 1.3rem;
 }
 
-.status.ok { color: var(--accent-2); }
-.status.err { color: #d6455d; }
+.tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 0.55rem 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.tab.active {
+  background: var(--card);
+  color: var(--accent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+}
+
+form { display: grid; gap: 0.9rem; text-align: left; }
+
+label { display: grid; gap: 0.35rem; font-size: 0.85rem; color: var(--muted); }
+
+input {
+  font: inherit;
+  padding: 0.7rem 0.85rem;
+  border: 2px solid #efe7da;
+  border-radius: 12px;
+  background: #fffdf9;
+  color: var(--ink);
+  transition: border-color 0.15s;
+}
+
+input:focus {
+  outline: none;
+  border-color: var(--accent-2);
+}
+
+/* --- Buttons --- */
+.btn {
+  font: inherit;
+  font-weight: 700;
+  border: none;
+  border-radius: 12px;
+  padding: 0.7rem 1.1rem;
+  cursor: pointer;
+  transition: transform 0.08s, box-shadow 0.15s, background 0.15s;
+}
+.btn:active { transform: translateY(1px); }
+
+.btn.primary {
+  margin-top: 0.3rem;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), #ff6f91);
+  box-shadow: 0 8px 20px rgba(255, 111, 145, 0.35);
+}
+.btn.primary:disabled { opacity: 0.6; cursor: progress; }
+
+.btn.ghost {
+  background: #f3ede3;
+  color: var(--ink);
+}
+.btn.ghost:hover { background: #ece3d5; }
+
+/* --- Messages --- */
+.msg { margin: 0.2rem 0 0; min-height: 1.1em; font-size: 0.88rem; }
+.msg.err { color: var(--err); }
+
+/* --- Welcome --- */
+.welcome { text-align: center; padding: 2rem; }
+.welcome h1 { font-size: clamp(1.8rem, 5vw, 2.8rem); margin: 0 0 0.5rem; }

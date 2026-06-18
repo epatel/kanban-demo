@@ -7,10 +7,46 @@
   <link rel="stylesheet" href="{{BASE_PATH}}/static/style.css" />
 </head>
 <body>
-  <main class="splash">
-    <h1>🎨 Doodle Together</h1>
-    <p class="tagline">A cozy place to draw with friends — coming together, stroke by stroke.</p>
-    <p class="status" id="status">Checking the studio lights…</p>
+  <header class="topbar" id="topbar" hidden>
+    <span class="brand">🎨 Doodle Together</span>
+    <div class="whoami">
+      <span class="hello">Hi, <strong id="who"></strong> 👋</span>
+      <button id="logout" class="btn ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- Auth screen -->
+    <section class="auth-card" id="auth" hidden>
+      <h1 class="logo">🎨 Doodle Together</h1>
+      <p class="tagline">A cozy place to draw with friends — stroke by stroke.</p>
+
+      <div class="tabs">
+        <button class="tab active" id="tab-login" data-mode="login">Log in</button>
+        <button class="tab" id="tab-signup" data-mode="signup">Sign up</button>
+      </div>
+
+      <form id="auth-form" autocomplete="on">
+        <label>
+          <span>Username</span>
+          <input id="username" name="username" type="text" required
+                 minlength="3" maxlength="32" placeholder="e.g. doodlebug" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="password" name="password" type="password" required
+                 minlength="6" placeholder="at least 6 characters" />
+        </label>
+        <button class="btn primary" id="submit" type="submit">Log in</button>
+        <p class="msg" id="msg" role="alert"></p>
+      </form>
+    </section>
+
+    <!-- Signed-in welcome (placeholder until rooms land) -->
+    <section class="welcome" id="welcome" hidden>
+      <h1>Welcome back, <span id="welcome-name"></span> ✨</h1>
+      <p class="tagline">The studio is open. Rooms &amp; the shared canvas are coming next.</p>
+    </section>
   </main>
 
   <script>
